@@ -376,9 +376,9 @@ class BagFrameGenerator:
             max(odometry[0], *(timestamps[name][0] for name in needed))
             + reader.history_ns
         )
-        usable = (anchors >= max(first, route[0])) & (
-            anchors + reader.future_ns <= odometry[-1]
-        )
+        # The recorded window selects the route at the odometry receipt time.
+        # The measurement-time anchor can precede an already available route.
+        usable = (anchors >= first) & (anchors + reader.future_ns <= odometry[-1])
         self.usable_frames = int(usable.sum())
 
         for name, limit in topic_drop_thresholds.items():
@@ -437,10 +437,15 @@ class BagFrameGenerator:
                 self.failed_frames += 1
                 self.warnings.append(f"frame {anchor} could not be created: {error}")
         self._index = until
+        if not results:
+            return {
+                "frames": {},
+                "metadata": {"frame_time_ns": np.empty(0, dtype=np.int64)},
+            }
         return {
             group: {
                 name: np.stack([result[group][name] for result in results])
-                for name in (results[0][group] if results else ())
+                for name in results[0][group]
             }
             for group in ("frames", "metadata")
         }

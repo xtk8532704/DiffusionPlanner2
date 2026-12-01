@@ -43,7 +43,7 @@ SPLITS = ("train", "valid", "auto", "sft_train", "sft_valid")
 # chunk stays well below glibc's mmap threshold (32 MB) and its memory is reused.
 CHUNK_CANDIDATES = 16
 # Change when the producer changes frame selection or the values it writes.
-SHARD_PRODUCER = "t4scene-diffusion-planner-v1"
+SHARD_PRODUCER = "t4scene-diffusion-planner-v2"
 
 
 hdf5plugin.register(filters="zstd")
@@ -283,6 +283,8 @@ def write_h5(
             last_time_ns = int(chunk["metadata"]["frame_time_ns"][-1])
             metadata_parts.append(chunk["metadata"])
         if file is None or dataset is None:
+            if config.overwrite:
+                path.unlink(missing_ok=True)
             return None
 
         dataset.resize(num_frames, axis=0)
