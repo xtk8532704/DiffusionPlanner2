@@ -29,11 +29,10 @@ from diffusion_planner.data.h5_layout import (
     packed_layout,
 )
 from diffusion_planner.data.scene_h5 import (
-    BIG_BOUNDING_BOX,
-    VEHICLE_LABELS,
     BagFrameGenerator,
     RosbagFrameReader,
     VehicleParameters,
+    vehicle_box_offsets,
 )
 from diffusion_planner.version import DATASET_FORMAT_NAME, DATASET_FORMAT_VERSION
 
@@ -190,6 +189,11 @@ def generation_fingerprint(config: WorkerConfig, vehicle: VehicleParameters) -> 
     settings = asdict(config)
     for key in ("output_root", "index_root", "overwrite", "resume"):
         settings.pop(key)
+    if any(config.agent_width_offsets.values()) or any(
+        config.agent_front_extensions.values()
+    ):
+        # Native expansion applies only to boxes and requires a usable heading to extend the front.
+        settings["box_expansion_policy"] = "t4scene-tracked-boxes-v1"
     payload = json.dumps(
         {"settings": settings, "vehicle": asdict(vehicle)}, sort_keys=True
     ).encode()
@@ -520,11 +524,7 @@ def main(config: DictConfig) -> None:
         raise ValueError(
             f"big_bounding_box must be true or false: {config.big_bounding_box!r}"
         )
-    enlargement = (
-        BIG_BOUNDING_BOX
-        if config.big_bounding_box
-        else {name: dict.fromkeys(VEHICLE_LABELS, 0.0) for name in BIG_BOUNDING_BOX}
-    )
+    width_offsets, front_extensions = vehicle_box_offsets(config.big_bounding_box)
     worker_configs = {
         split: WorkerConfig(
             output_root=str(output_root),
@@ -537,8 +537,8 @@ def main(config: DictConfig) -> None:
             },
             traffic_light_timeout_s=float(config.traffic_light_timeout_s),
             neighbor_observation_timeout_s=float(config.neighbor_observation_timeout_s),
-            agent_width_offsets=enlargement["agent_width_offsets"],
-            agent_front_extensions=enlargement["agent_front_extensions"],
+            agent_width_offsets=width_offsets,
+            agent_front_extensions=front_extensions,
             compression=None if config.compression is None else str(config.compression),
             overwrite=bool(config.overwrite),
             resume=bool(config.resume),

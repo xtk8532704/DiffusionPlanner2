@@ -37,7 +37,7 @@ vehicles_json: ???
 traffic_light_timeout_s: 0.2
 neighbor_observation_timeout_s: 0.3
 # true enlarges the tracked car, truck and bus boxes of every bag under root to Perception's Big
-# Bounding Box, which covers the mirrors (diffusion_planner.data.scene_h5.BIG_BOUNDING_BOX). Give it only when all
+# Bounding Box, which covers the mirrors (t4scene_generation.LEGACY_VEHICLE_BOX_EXPANSION). Give it only when all
 # the bags were recorded before that change, or their boxes grow twice. false leaves the boxes as
 # recorded.
 big_bounding_box: false

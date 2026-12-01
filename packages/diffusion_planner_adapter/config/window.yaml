@@ -9,6 +9,7 @@ inputs:
   annotations: /perception/object_recognition/tracking/objects
   traffic_lights: /perception/traffic_light_recognition/traffic_signals
   route: /planning/mission_planning/route
+  acceleration: /localization/acceleration
 observations: { visibility: decision_snapshot, timestamp_order: sorted }
 resampling:
   odometry: { method: interpolate_or_hold_previous, max_delta_ns: 200000000 }
@@ -17,3 +18,4 @@ resampling:
   annotations: { method: previous, max_age_ns: 1000000000 }
   traffic_lights: { method: previous_per_group, max_age_ns: 200000000 }
   route: { method: latest_received }
+  acceleration: { method: interpolate_or_hold_previous, max_delta_ns: 200000000, options: { axes: body } }

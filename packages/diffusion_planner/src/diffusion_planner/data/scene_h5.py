@@ -18,10 +18,6 @@ import numpy as np
 
 SECOND_NS = 1_000_000_000
 VEHICLE_LABELS = ("car", "truck", "bus")
-BIG_BOUNDING_BOX = {
-    "agent_width_offsets": dict(zip(VEHICLE_LABELS, (0.36, 0.40, 0.43), strict=True)),
-    "agent_front_extensions": dict(zip(VEHICLE_LABELS, (0.0, 0.38, 0.36), strict=True)),
-}
 TOPIC_COMPONENTS = {
     "kinematic_state": "odometry",
     "tracked_objects": "annotations",
@@ -168,123 +164,30 @@ def _load_map(path: Path):
     )
 
 
-def _enlarge_boxes(message, width_offsets, front_extensions) -> None:
-    types = import_module("autoware_perception_msgs.msg")
-    classification_type = types.ObjectClassification
-    kinematics_type = types.TrackedObjectKinematics
-    labels = {
-        classification_type.CAR: "car",
-        classification_type.TRUCK: "truck",
-        classification_type.BUS: "bus",
-    }
-    for item in message.objects:
-        if not item.classification:
-            continue
-        classification = max(item.classification, key=lambda label: label.probability)
-        label = labels.get(classification.label)
-        if label is None:
-            continue
-        item.shape.dimensions.y += width_offsets[label]
-        front = front_extensions[label]
-        motion = item.kinematics
-        if not front or motion.orientation_availability == kinematics_type.UNAVAILABLE:
-            continue
-        reversed_heading = (
-            motion.orientation_availability == kinematics_type.SIGN_UNKNOWN
-            and motion.twist_with_covariance.twist.linear.x < -0.5
-        )
-        pose = motion.pose_with_covariance.pose
-        q = pose.orientation
-        # Yaw of the reported quaternion. Scale cancels in atan2.
-        yaw = math.atan2(
-            2.0 * (q.w * q.z + q.x * q.y), q.w * q.w + q.x * q.x - q.y * q.y - q.z * q.z
-        )
-        shift = (-0.5 if reversed_heading else 0.5) * front
-        pose.position.x += shift * math.cos(yaw)
-        pose.position.y += shift * math.sin(yaw)
-        item.shape.dimensions.x += front
+def _vehicle_classes() -> dict[str, int]:
+    classification = import_module("autoware_perception_msgs.msg").ObjectClassification
+    return {name: getattr(classification, name.upper()) for name in VEHICLE_LABELS}
 
 
-def _open_with_box_enlargement(path, profile, width_offsets, front_extensions):
-    """Apply the legacy ROS orientation policy before the generic Scene drops that flag."""
-    import rosbag2_py  # pyright: ignore[reportMissingImports]
-    import yaml
-    from rclpy.serialization import (  # pyright: ignore[reportMissingImports]
-        deserialize_message,
+def vehicle_box_offsets(expand: bool) -> tuple[dict[str, float], dict[str, float]]:
+    """Return the width and front offsets recorded in each generated H5 shard."""
+    if not expand:
+        return dict.fromkeys(VEHICLE_LABELS, 0.0), dict.fromkeys(VEHICLE_LABELS, 0.0)
+    from t4scene_generation import (  # pyright: ignore[reportMissingImports]
+        LEGACY_VEHICLE_BOX_EXPANSION,
     )
-    from rosidl_runtime_py.utilities import (  # pyright: ignore[reportMissingImports]
-        get_message,
+
+    classes = _vehicle_classes()
+    return (
+        {
+            name: LEGACY_VEHICLE_BOX_EXPANSION[label][0]
+            for name, label in classes.items()
+        },
+        {
+            name: LEGACY_VEHICLE_BOX_EXPANSION[label][1]
+            for name, label in classes.items()
+        },
     )
-    from t4scene_generation import SceneBuilder  # pyright: ignore[reportMissingImports]
-
-    builder = SceneBuilder(profile)
-    tracked = builder.topic("annotations")
-    topics = [
-        builder.topic(component) for component in (*TOPIC_COMPONENTS.values(), "route")
-    ]
-    info = yaml.safe_load((path / "metadata.yaml").read_text())[
-        "rosbag2_bagfile_information"
-    ]
-    mode = str(info.get("compression_mode", "")).lower()
-
-    def read(uri):
-        reader = (
-            rosbag2_py.SequentialReader()
-            if mode in ("", "none")
-            else rosbag2_py.SequentialCompressionReader()
-        )
-        reader.open(
-            rosbag2_py.StorageOptions(
-                uri=str(uri), storage_id=info["storage_identifier"]
-            ),
-            rosbag2_py.ConverterOptions("", ""),
-        )
-        types = {
-            topic.name: get_message(topic.type)
-            for topic in reader.get_all_topics_and_types()
-            if topic.name in topics
-        }
-        if builder.topic("odometry") not in types:
-            raise ValueError(f"Odometry topic missing from bag: {path}")
-        reader.set_filter(rosbag2_py.StorageFilter(topics=list(types)))
-        while reader.has_next():
-            topic, serialized, received_ns = reader.read_next()
-            message = deserialize_message(serialized, types[topic])
-            if topic == tracked:
-                _enlarge_boxes(message, width_offsets, front_extensions)
-            builder.ingest(message, received_ns)
-
-    if mode == "file":
-        # Humble decompresses next to the input files. Stage links to avoid writes
-        # in the recording, which may live in read-only shared storage.
-        with TemporaryDirectory(prefix="diffusion-planner-file-bag-") as directory:
-            staging = Path(directory)
-            links = {}
-            version = info["version"]
-            for name in info["relative_file_paths"]:
-                source = (path.parent if version < 4 else path) / name
-                if version == 4 and not source.exists():
-                    source = path / source.name
-                link = staging / f"{len(links)}-{source.name}"
-                if name not in links:
-                    link.symlink_to(source.resolve(strict=True))
-                    links[name] = str(link)
-            staged_info = dict(
-                info,
-                relative_file_paths=[links[n] for n in info["relative_file_paths"]],
-            )
-            if "files" in info:
-                staged_info["files"] = [
-                    dict(file, path=links.get(file["path"], file["path"]))
-                    for file in info["files"]
-                ]
-            (staging / "metadata.yaml").write_text(
-                yaml.safe_dump({"rosbag2_bagfile_information": staged_info})
-            )
-            read(staging)
-    else:
-        read(path)
-    return builder
 
 
 def _offsets(values: Mapping[str, float] | None) -> dict[str, float]:
@@ -345,10 +248,13 @@ class RosbagFrameReader:
         self.pose_frame_id = configuration["frames"]["scene"]
         width = _offsets(agent_width_offsets)
         front = _offsets(agent_front_extensions)
-        self.source = (
-            _open_with_box_enlargement(self.bag_path, profile, width, front)
-            if any((*width.values(), *front.values()))
-            else SceneBuilder.open_bag(self.bag_path, profile)
+        expansion = {
+            label: (width[name], front[name])
+            for name, label in _vehicle_classes().items()
+            if width[name] or front[name]
+        }
+        self.source = SceneBuilder.open_bag(
+            self.bag_path, profile, box_expansion=expansion
         )
         self.odometry_ns = self.timestamps("odometry")
 
