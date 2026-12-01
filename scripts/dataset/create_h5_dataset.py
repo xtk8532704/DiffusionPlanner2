@@ -32,6 +32,7 @@ from diffusion_planner.data.scene_h5 import (
     BagFrameGenerator,
     RosbagFrameReader,
     VehicleParameters,
+    validate_timeouts,
     vehicle_box_offsets,
 )
 from diffusion_planner.version import DATASET_FORMAT_NAME, DATASET_FORMAT_VERSION
@@ -60,6 +61,15 @@ class BagEntry:
     area_map_id: str
     area_map_version_id: str
     split: str
+
+    def source_attributes(self) -> dict[str, str]:
+        return {
+            "source_bag_path": self.relative_bag_path,
+            "project_id": self.project_id,
+            "area_map_id": self.area_map_id,
+            "area_map_version_id": self.area_map_version_id,
+            "split": self.split,
+        }
 
 
 @dataclass(frozen=True)
@@ -217,12 +227,8 @@ def _open_h5(
     file.attrs["format_version"] = DATASET_FORMAT_VERSION
     file.attrs["producer"] = SHARD_PRODUCER
     file.attrs["generation_config_sha256"] = generation_id
-    file.attrs["source_bag_path"] = entry.relative_bag_path
+    file.attrs.update(entry.source_attributes())
     file.attrs["source_map_path"] = entry.map_path
-    file.attrs["project_id"] = entry.project_id
-    file.attrs["area_map_id"] = entry.area_map_id
-    file.attrs["area_map_version_id"] = entry.area_map_version_id
-    file.attrs["split"] = entry.split
     file.attrs["pose_frame_id"] = generator.pose_frame_id
     file.attrs["frame_interval_s"] = config.frame_interval_s
     file.attrs["traffic_light_timeout_s"] = config.traffic_light_timeout_s
@@ -283,8 +289,6 @@ def write_h5(
             last_time_ns = int(chunk["metadata"]["frame_time_ns"][-1])
             metadata_parts.append(chunk["metadata"])
         if file is None or dataset is None:
-            if config.overwrite:
-                path.unlink(missing_ok=True)
             return None
 
         dataset.resize(num_frames, axis=0)
@@ -307,7 +311,7 @@ def write_h5(
         raise
 
 
-def read_existing_h5(path: Path, generation_id: str) -> dict[str, Any]:
+def read_existing_h5(path: Path, generation_id: str, entry: BagEntry) -> dict[str, Any]:
     """Validate an existing shard and load the metadata needed to rebuild its index."""
     with h5py.File(path, "r") as file:
         if file.attrs.get("format") != DATASET_FORMAT_NAME:
@@ -327,6 +331,13 @@ def read_existing_h5(path: Path, generation_id: str) -> dict[str, Any]:
                 f"cannot resume {path}: shard uses a different generator or configuration. "
                 "Use a separate output_root or regenerate with overwrite=true"
             )
+        for key, expected in entry.source_attributes().items():
+            stored = file.attrs.get(key)
+            if stored != expected:
+                raise ValueError(
+                    f"cannot resume {path}: stored {key} is {stored!r}, expected {expected!r}. "
+                    "Use a separate output_root or regenerate with overwrite=true"
+                )
         if "metadata" not in file:
             raise ValueError(f"missing metadata group: {path}")
 
@@ -424,7 +435,7 @@ def process_bag(
         if config.overwrite:
             pass
         elif config.resume:
-            existing = read_existing_h5(output_path, generation_id)
+            existing = read_existing_h5(output_path, generation_id, entry)
             table = make_index_table(
                 entry,
                 output_path,
@@ -488,6 +499,10 @@ def main(config: DictConfig) -> None:
     requested_splits = [split for split in SPLITS if split in requested_splits]
     if config.jobs < 1:
         raise ValueError(f"jobs must be at least 1: {config.jobs}")
+    validate_timeouts(
+        float(config.traffic_light_timeout_s),
+        float(config.neighbor_observation_timeout_s),
+    )
 
     root = Path(config.root).expanduser().resolve()
     output_root = Path(config.output_root).expanduser().resolve()
@@ -562,6 +577,7 @@ def main(config: DictConfig) -> None:
         temporary_index.unlink(missing_ok=True)
     warning_log_path = index_root / datetime.now().strftime("%Y-%m-%d-%H-%M-%S.log")
     writers: dict[str, pq.ParquetWriter] = {}
+    empty_shards: list[Path] = []
     split_frames = dict.fromkeys(splits, 0)
     split_bags = {split: sum(e.split == split for e in entries) for split in splits}
     total_frames = failed_frames = skipped_bags = empty_bags = resumed_bags = 0
@@ -585,6 +601,8 @@ def main(config: DictConfig) -> None:
                 resumed_bags += int(result.resumed)
                 if result.table is None or result.table.num_rows == 0:
                     empty_bags += int(not result.skipped)
+                    if config.overwrite:
+                        empty_shards.append(output_root / h5_relative_path(entry))
                     continue
                 writer = writers.get(entry.split)
                 if writer is None:
@@ -596,14 +614,20 @@ def main(config: DictConfig) -> None:
                 split_frames[entry.split] += result.table.num_rows
                 total_frames += result.table.num_rows
                 progress.set_postfix(frames=total_frames, resumed=resumed_bags)
-        if not writers:
+        if not writers and not config.overwrite:
             raise RuntimeError("no bag produced any valid frame")
         written_splits = [split for split in splits if split in writers]
         for writer in writers.values():
             writer.close()
         writers.clear()
-        for split in written_splits:
-            temporary_indexes[split].replace(index_paths[split])
+        for split in splits:
+            if split in written_splits:
+                temporary_indexes[split].replace(index_paths[split])
+            elif config.overwrite:
+                index_paths[split].unlink(missing_ok=True)
+        # Retire empty shards only after the published indexes no longer reference them.
+        for path in empty_shards:
+            path.unlink(missing_ok=True)
     except BaseException:
         for writer in writers.values():
             writer.close()

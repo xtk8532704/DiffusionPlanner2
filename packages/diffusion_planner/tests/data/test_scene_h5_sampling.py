@@ -1,8 +1,9 @@
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import numpy as np
+import pytest
 
-from diffusion_planner.data.scene_h5 import BagFrameGenerator
+from diffusion_planner.data.scene_h5 import BagFrameGenerator, validate_timeouts
 
 
 def test_route_receipt_after_anchor_and_empty_rejected_chunk():
@@ -17,6 +18,7 @@ def test_route_receipt_after_anchor_and_empty_rejected_chunk():
         reader, min_travel_distance=0.0, topic_drop_thresholds={}
     )
     assert generator.num_candidates == 1
+    assert call("odometry") not in reader.timestamps.call_args_list
 
     # The window builder decides whether the route was visible. A rejected
     # candidate still produces a chunk the H5 writer can count.
@@ -26,3 +28,11 @@ def test_route_receipt_after_anchor_and_empty_rejected_chunk():
     assert generator.done and generator.failed_frames == 1
     assert chunk["frames"] == {}
     assert chunk["metadata"]["frame_time_ns"].shape == (0,)
+
+
+@pytest.mark.parametrize("invalid", [-1.0, float("inf"), float("nan")])
+def test_invalid_timeouts(invalid):
+    with pytest.raises(ValueError, match="traffic_light_timeout_s"):
+        validate_timeouts(invalid, 0.0)
+    with pytest.raises(ValueError, match="neighbor_observation_timeout_s"):
+        validate_timeouts(0.0, invalid)

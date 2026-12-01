@@ -201,6 +201,17 @@ def _offsets(values: Mapping[str, float] | None) -> dict[str, float]:
     return values
 
 
+def validate_timeouts(
+    traffic_light_timeout_s: float, neighbor_observation_timeout_s: float
+) -> None:
+    for name, value in (
+        ("traffic_light_timeout_s", traffic_light_timeout_s),
+        ("neighbor_observation_timeout_s", neighbor_observation_timeout_s),
+    ):
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"{name} must be finite and nonnegative: {value}")
+
+
 class RosbagFrameReader:
     """Read selected anchors and retain one adapter map context for the bag."""
 
@@ -226,6 +237,7 @@ class RosbagFrameReader:
             raise ValueError(
                 "frame_interval_s must be finite and at least one nanosecond"
             )
+        validate_timeouts(traffic_light_timeout_s, neighbor_observation_timeout_s)
         self.interval_ns = round(frame_interval_s * SECOND_NS)
         self.traffic_light_timeout_s = traffic_light_timeout_s
         self.neighbor_observation_timeout_s = neighbor_observation_timeout_s
@@ -362,7 +374,8 @@ class BagFrameGenerator:
                 return
 
         timestamps = {
-            name: reader.timestamps(part) for name, part in TOPIC_COMPONENTS.items()
+            name: odometry if part == "odometry" else reader.timestamps(part)
+            for name, part in TOPIC_COMPONENTS.items()
         }
         route = reader.timestamps("route")
         anchors = np.asarray(
