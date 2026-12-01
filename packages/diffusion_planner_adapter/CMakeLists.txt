@@ -35,7 +35,7 @@ install(EXPORT diffusion_planner_targets NAMESPACE diffusion_planner:: DESTINATI
 install(FILES cmake/diffusion_planner_adapterConfig.cmake DESTINATION "${config_dir}")
 set(adapter_share_dir "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
 install(FILES package.xml DESTINATION "${adapter_share_dir}")
-install(FILES config/window.yaml DESTINATION "${adapter_share_dir}/config")
+install(FILES config/online.yaml config/window.yaml DESTINATION "${adapter_share_dir}/config")
 install(FILES cmake/ament_prefix_path.dsv DESTINATION "${adapter_share_dir}/hook")
 # Register the installed package for ROS consumers without linking ament or ROS.
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}" "")

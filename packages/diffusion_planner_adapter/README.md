@@ -28,7 +28,10 @@ cmake --install build/diffusion_planner
 
 A colcon workspace can also build this CMake package with
 `colcon build --packages-up-to diffusion_planner_adapter`.
-The package installs its shared sampling profile at `share/diffusion_planner_adapter/config/window.yaml`.
+The package installs two sampling profiles under `share/diffusion_planner_adapter/config`.
+`online.yaml` follows the T4Scene online preset for Planning with monotonic
+ingest and no future rows. `window.yaml` is for offline training and evaluation
+with sorted observations and 80 future rows.
 
 In a consumer project, call `find_package(diffusion_planner_adapter CONFIG REQUIRED)`
 and link `diffusion_planner::adapter`. When a Lanelet2 map arrives, call
@@ -67,7 +70,7 @@ For standalone evaluation, activate your Python environment and install the SDK
 with its Lanelet2 bindings:
 
 ```sh
-python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@e6a066dbe3e0d4b0212a69570000eedcf66f61e4' 'pybind11>=2.12'
+python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@b793eee2f65bf21786d7cf12a5b16087e8fe5a3c' 'pybind11>=2.12'
 ```
 
 ### Install the Python binding
@@ -86,7 +89,8 @@ export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
 The dynamic loader must also be able to find the SDK and Lanelet2 libraries.
-Use `diffusion_planner_adapter.window_profile()` to find the installed sampling profile from Python.
+Use `diffusion_planner_adapter.window_profile()` to find the installed offline
+sampling profile from Python.
 
 ### Convert a saved window
 
@@ -144,6 +148,7 @@ the decision anchor by default. Select `TrafficLightFuture::Recorded` in C++ or
 `TrafficLightFuture.RECORDED` in Python to use 80 recorded future rows for traffic
 lights. Other inputs do not read those future rows.
 
-The adapter uses the signal batch timestamp for every element in the batch.
-Element timestamps, when present, must match that batch timestamp. The ROS 2
-generator supplies this shared timestamp for each message.
+The Scene generator selects the groups available in each traffic-light row.
+The adapter does not fill missing groups from other rows. It checks freshness
+using each group's source timestamp, or the batch timestamp if the group has
+no element timestamps. Source timestamps must agree within a group.

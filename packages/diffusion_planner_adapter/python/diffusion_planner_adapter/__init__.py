@@ -16,7 +16,7 @@ __all__ = ["SceneInput", "SceneInputBuilder", "TrafficLightFuture", "window_prof
 
 
 def window_profile() -> Path:
-    """Return the installed sampling profile shared by H5 export and online inference."""
+    """Return the installed offline sampling profile for training and evaluation."""
     return Path(__file__).with_name("window.yaml")
 
 

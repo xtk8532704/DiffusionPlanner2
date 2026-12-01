@@ -155,15 +155,21 @@ TEST(SceneInputBuilder, RecordedSignalsRetainObservationAcrossAnchor)
   auto scene = make_scene(map);
   auto & sequence = scene.traffic_lights.emplace();
   sequence.available = t4scene::Array<bool>({sample_count});
-  sequence.available.set(current_index - 1, true);
-  sequence.available.set(current_index, true);
+  sequence.timestamps_ns.emplace(std::vector<uint64_t>{sample_count});
+  const auto report_stamp = scene.timestamps_ns.at(current_index - 1);
   sequence.group_offsets = t4scene::Array<int64_t>({sample_count + 1});
-  for (size_t row = current_index; row <= sample_count; ++row) {
-    sequence.group_offsets.set(row, 1);
+  for (auto row = current_index - 1; row <= current_index + 1; ++row) {
+    sequence.available.set(row, true);
+    sequence.timestamps_ns->set(row, report_stamp);
+    sequence.group_offsets.set(row + 1, row - current_index + 2);
   }
-  sequence.values.group_ids = t4scene::Array<int64_t>::from_values({light_id}, {1});
-  sequence.values.element_offsets = t4scene::Array<int64_t>::from_values({0, 1}, {2});
-  sequence.values.element_colors = t4scene::Array<int64_t>::from_values({1}, {1});
+  for (auto row = current_index + 3; row <= sample_count; ++row) {
+    sequence.group_offsets.set(row, 3);
+  }
+  sequence.values.group_ids =
+    t4scene::Array<int64_t>::from_values({light_id, light_id, light_id}, {3});
+  sequence.values.element_offsets = t4scene::Array<int64_t>::from_values({0, 1, 2, 3}, {4});
+  sequence.values.element_colors = t4scene::Array<int64_t>::from_values({1, 1, 1}, {3});
   scene.validate();
 
   const auto result = build_scene_input(scene, *context, TrafficLightFuture::Recorded);
@@ -171,6 +177,54 @@ TEST(SceneInputBuilder, RecordedSignalsRetainObservationAcrossAnchor)
   const auto & future = result->tensors.at("lane_traffic_light_future");
   EXPECT_FLOAT_EQ(future(0, 0, 2), 1.0F);
   EXPECT_FLOAT_EQ(future(0, 1, 3), 1.0F);
+}
+
+TEST(SceneInputBuilder, UsesGroupTimeAndKeepsLateSignalCorrectionOutOfInputs)
+{
+  const auto map = make_map();
+  auto lane = map->laneletLayer.get(map->laneletLayer.begin()->id());
+  const auto light_id = lanelet::utils::getId();
+  const auto light = lanelet::TrafficLight::make(light_id, {}, {lane.leftBound()});
+  lane.addRegulatoryElement(light);
+  map->add(light);
+  const auto other_id = lanelet::utils::getId();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  auto & sequence = scene.traffic_lights.emplace();
+  sequence.available = t4scene::Array<bool>({sample_count});
+  sequence.timestamps_ns.emplace(std::vector<uint64_t>{sample_count});
+  const auto group_stamp = scene.timestamps_ns.at(current_index - 1);
+  const auto batch_stamp = scene.timestamps_ns.at(current_index);
+  for (auto row = current_index - 1; row <= current_index + 2; ++row) {
+    sequence.available.set(row, true);
+    sequence.timestamps_ns->set(row, row < current_index ? group_stamp : batch_stamp);
+  }
+  sequence.group_offsets = t4scene::Array<int64_t>({sample_count + 1});
+  sequence.group_offsets.set(current_index, 1);
+  sequence.group_offsets.set(current_index + 1, 3);
+  sequence.group_offsets.set(current_index + 2, 5);
+  for (auto row = current_index + 3; row <= sample_count; ++row) {
+    sequence.group_offsets.set(row, 6);
+  }
+  sequence.values.group_ids = t4scene::Array<int64_t>::from_values(
+    {light_id, other_id, light_id, other_id, light_id, other_id}, {6});
+  sequence.values.element_offsets =
+    t4scene::Array<int64_t>::from_values({0, 1, 2, 3, 4, 5, 6}, {7});
+  sequence.values.element_colors = t4scene::Array<int64_t>::from_values({1, 3, 1, 3, 3, 3}, {6});
+  sequence.values.element_timestamps_ns = t4scene::Array<int64_t>::from_values(
+    {group_stamp, batch_stamp, group_stamp, batch_stamp, group_stamp, batch_stamp}, {6});
+  scene.validate();
+
+  const auto result = build_scene_input(scene, *context, TrafficLightFuture::Recorded, 0.4);
+  ASSERT_TRUE(result.has_value()) << result.error();
+  const auto & past = result->tensors.at("lane_traffic_light_past");
+  const auto & future = result->tensors.at("lane_traffic_light_future");
+  EXPECT_FLOAT_EQ(past(0, INPUT_T, 2), 1.0F);  // Red was visible at the decision.
+  EXPECT_FLOAT_EQ(future(0, 0, 0), 1.0F);      // Equal-stamped correction visible to targets.
+  EXPECT_FLOAT_EQ(future(0, 1, 3), 1.0F);      // A group omitted by the producer stays unknown.
+  const auto stricter = build_scene_input(scene, *context, TrafficLightFuture::Recorded, 0.15);
+  ASSERT_TRUE(stricter.has_value()) << stricter.error();
+  EXPECT_FLOAT_EQ(stricter->tensors.at("lane_traffic_light_future")(0, 0, 3), 1.0F);
 }
 
 TEST(SceneInputBuilder, RequiresCoordinateRegistration)

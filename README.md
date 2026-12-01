@@ -9,7 +9,7 @@ ONNX export tools, and the adapter used by the Autoware inference node.
 | Path | Role |
 | --- | --- |
 | `packages/diffusion_planner/` | Model, dataset, and visualization library |
-| [`packages/diffusion_planner_adapter/`](packages/diffusion_planner_adapter/README.md) | Standalone Scene-to-tensor adapter and shared sampling profile |
+| [`packages/diffusion_planner_adapter/`](packages/diffusion_planner_adapter/README.md) | Standalone Scene-to-tensor adapter and sampling profiles |
 | `scripts/dataset/` | Rosbag-to-H5 dataset generation and checks |
 | `scripts/train/` | Hydra-based training |
 | `scripts/export/` | ONNX export and validation |
@@ -95,8 +95,9 @@ unitless.
 
 Each H5 sample contains raw model inputs and future labels from one T4Scene
 window. Inputs use observations available at the anchor odometry receipt.
-The [sampling profile](packages/diffusion_planner_adapter/config/window.yaml)
-is shared with online inference. Dataset curation and shard settings are in
+The [offline sampling profile](packages/diffusion_planner_adapter/config/window.yaml)
+allows out-of-order measurements and keeps the 8-second horizon for labels.
+Dataset curation and shard settings are in
 `configs/dataset/create_h5_dataset.yaml`.
 
 The generic reader retains the configured observations from one bag per worker.

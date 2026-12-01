@@ -123,11 +123,6 @@ bool eligible_for_grid(const int64_t stamp, const int64_t grid_time)
                                  kTimestampToleranceNanoseconds;
 }
 
-bool within_history(const int64_t stamp, const int64_t newest)
-{
-  return static_cast<uint64_t>(newest) - static_cast<uint64_t>(stamp) <= kHistoryNanoseconds;
-}
-
 // SLERP and velocity resampling belong to Scene generation. Project each known
 // vector in Scene axes onto the corresponding axis of the sampled ego pose.
 std::optional<double> body_component(
@@ -466,103 +461,83 @@ std::vector<std::string> add_neighbor_tensors(
   return track_ids;
 }
 
-using SignalHistory = std::unordered_map<
-  int64_t, std::vector<std::pair<int64_t, std::vector<TrafficLightObservation>>>>;
-
-SignalHistory signal_history(
-  const t4scene::T4Scene & scene, const size_t first, const size_t last,
-  const bool trim_history = true)
+std::unordered_map<int64_t, std::vector<TrafficLightObservation>> signal_row(
+  const t4scene::T4Scene & scene, const size_t row, const double timeout_s)
 {
-  SignalHistory history;
-  if (!scene.traffic_lights) {
-    return history;
+  std::unordered_map<int64_t, std::vector<TrafficLightObservation>> signals;
+  if (!scene.traffic_lights || !scene.traffic_lights->available.at(row)) {
+    return signals;
   }
   const auto & sequence = *scene.traffic_lights;
   const auto & data = sequence.values;
-  auto rows = observation_rows(scene, first, last, sequence.available, sequence.timestamps_ns);
-  while (trim_history && !rows.empty() &&
-         !within_history(rows.begin()->first, rows.rbegin()->first)) {
-    rows.erase(rows.begin());
-  }
-  for (const auto & [stamp, row] : rows) {
-    const auto first_group = sequence.group_offsets.at(row);
-    const auto last_group = sequence.group_offsets.at(row + 1);
+  const auto grid_time = scene.timestamps_ns.at(row);
+  const auto batch_stamp = measurement_time(value_at(sequence.timestamps_ns, row), grid_time);
+  const auto first_group = sequence.group_offsets.at(row);
+  const auto last_group = sequence.group_offsets.at(row + 1);
+  require(
+    first_group >= 0 && last_group >= first_group, "invalid T4Scene traffic light group offsets");
+  for (auto group = first_group; group < last_group; ++group) {
     require(
-      first_group >= 0 && last_group >= first_group, "invalid T4Scene traffic light group offsets");
-    for (auto group = first_group; group < last_group; ++group) {
-      require(
-        data.group_ids && data.element_offsets,
-        "T4Scene traffic light groups require IDs and offsets");
-      const auto first_element = data.element_offsets->at(group);
-      const auto last_element = data.element_offsets->at(group + 1);
-      require(
-        first_element >= 0 && last_element >= first_element,
-        "invalid T4Scene traffic light element offsets");
-      std::vector<TrafficLightObservation> elements;
-      elements.reserve(last_element - first_element);
-      for (auto i = first_element; i < last_element; ++i) {
-        const auto color = value_at(data.element_colors, i).value_or(0);
-        const auto shape = value_at(data.element_shapes, i).value_or(0);
-        const auto confidence = value_at(data.element_confidences, i).value_or(0.0);
-        require(
-          color >= 0 && color <= 4 && shape >= 0 && shape <= 10 && std::isfinite(confidence) &&
-            confidence >= 0.0 && confidence <= 1.0,
-          "invalid T4Scene traffic light element");
-        // The model consumes a batch clock and cannot infer when independent
-        // per-element clocks were jointly observed.
-        require(
-          value_at(data.element_timestamps_ns, i).value_or(stamp) == stamp,
-          "T4Scene traffic light element time differs from its batch time");
-        elements.push_back(
-          {static_cast<TrafficLightColor>(color), static_cast<TrafficLightShape>(shape),
-           static_cast<float>(confidence)});
+      data.group_ids && data.element_offsets,
+      "T4Scene traffic light groups require IDs and offsets");
+    const auto first_element = data.element_offsets->at(group);
+    const auto last_element = data.element_offsets->at(group + 1);
+    require(
+      first_element >= 0 && last_element >= first_element,
+      "invalid T4Scene traffic light element offsets");
+    std::optional<int64_t> group_stamp;
+    std::vector<TrafficLightObservation> elements;
+    elements.reserve(last_element - first_element);
+    for (auto i = first_element; i < last_element; ++i) {
+      if (const auto stamp = value_at(data.element_timestamps_ns, i)) {
+        require(*stamp <= batch_stamp, "T4Scene traffic light group is ahead of its batch");
+        require(!group_stamp || *group_stamp == *stamp, "T4Scene traffic light group mixes stamps");
+        group_stamp = stamp;
       }
-      history[data.group_ids->at(group)].emplace_back(stamp, std::move(elements));
+      const auto color = value_at(data.element_colors, i).value_or(0);
+      const auto shape = value_at(data.element_shapes, i).value_or(0);
+      const auto confidence = value_at(data.element_confidences, i).value_or(0.0);
+      require(
+        color >= 0 && color <= 4 && shape >= 0 && shape <= 10 && std::isfinite(confidence) &&
+          confidence >= 0.0 && confidence <= 1.0,
+        "invalid T4Scene traffic light element");
+      elements.push_back(
+        {static_cast<TrafficLightColor>(color), static_cast<TrafficLightShape>(shape),
+         static_cast<float>(confidence)});
     }
+    const auto stamp = group_stamp.value_or(batch_stamp);
+    if (
+      stamp <= grid_time &&
+      static_cast<double>(static_cast<uint64_t>(grid_time) - static_cast<uint64_t>(stamp)) >
+        timeout_s * 1'000'000'000.0) {
+      continue;
+    }
+    signals.insert_or_assign(data.group_ids->at(group), std::move(elements));
   }
-  return history;
+  return signals;
 }
 
 xt::xarray<float> signal_tensor(
-  const t4scene::T4Scene & scene, const SignalHistory & history,
-  const std::vector<std::pair<lanelet::Id, int64_t>> & lane_signals, const size_t start,
-  const size_t count, const double timeout_s)
+  const t4scene::T4Scene & scene, const std::vector<std::pair<lanelet::Id, int64_t>> & lane_signals,
+  const size_t start, const size_t count, const double timeout_s)
 {
   const auto rows = static_cast<size_t>(NUM_SEGMENTS_IN_LANE);
   constexpr auto kChannels = static_cast<size_t>(TRAFFIC_LIGHT_ONE_HOT_DIM);
   auto result = xt::xarray<float>(xt::zeros<float>({rows, count, kChannels}));
   // Model channel indices for T4Scene colors unknown, red, amber, green and white.
   constexpr std::array<size_t, 5> kColorChannels{3, 2, 1, 0, 4};
-  for (size_t slot = 0; slot < std::min(rows, lane_signals.size()); ++slot) {
-    const auto & [id, turn_direction] = lane_signals[slot];
-    const auto found = history.find(id);
-    if (id == LaneSegment::TRAFFIC_LIGHT_ID_NONE || found == history.end()) {
-      const size_t channel = id == LaneSegment::TRAFFIC_LIGHT_ID_NONE ? 4 : 3;
-      for (size_t i = 0; i < count; ++i) {
+  // The producer already resampled each row. Missing groups must stay missing.
+  for (size_t i = 0; i < count; ++i) {
+    const auto signals = signal_row(scene, start + i, timeout_s);
+    for (size_t slot = 0; slot < std::min(rows, lane_signals.size()); ++slot) {
+      const auto & [id, turn_direction] = lane_signals[slot];
+      const auto found = signals.find(id);
+      if (id == LaneSegment::TRAFFIC_LIGHT_ID_NONE || found == signals.end()) {
+        const size_t channel = id == LaneSegment::TRAFFIC_LIGHT_ID_NONE ? 4 : 3;
         result(slot, i, channel) = 1.0F;
-      }
-      continue;
-    }
-    const auto & observations = found->second;
-    auto next = observations.begin();
-    for (size_t i = 0; i < count; ++i) {
-      const auto grid_time = scene.timestamps_ns.at(start + i);
-      while (next != observations.end() && eligible_for_grid(next->first, grid_time)) {
-        ++next;
-      }
-      if (next == observations.begin()) {
-        result(slot, i, 3) = 1.0F;
         continue;
       }
-      const auto & [stamp, elements] = *std::prev(next);
-      if (
-        stamp <= grid_time &&
-        static_cast<double>(static_cast<uint64_t>(grid_time) - static_cast<uint64_t>(stamp)) >
-          timeout_s * 1'000'000'000.0) {
-        result(slot, i, 3) = 1.0F;
-        continue;
-      }
-      const auto selected = select_traffic_light(turn_direction, elements);
+      const auto selected = select_traffic_light(turn_direction, found->second);
       result(slot, i, kColorChannels.at(static_cast<size_t>(selected.color))) = 1.0F;
       result(slot, i, 5) = selected.is_arrow ? 1.0F : 0.0F;
     }
@@ -647,14 +622,12 @@ SceneInputBuilderResult build_scene_input(
     tensors.emplace("lanes_speed_limit", std::move(speed_limits));
 
     const auto lane_signals = map_context.get_traffic_light_ids(lane_segments);
-    auto past = signal_tensor(
-      scene, signal_history(scene, first, current), lane_signals, current - INPUT_T, kInputRows,
-      traffic_light_timeout_s);
-    auto future = traffic_light_future == TrafficLightFuture::Recorded
-                    ? signal_tensor(
-                        scene, signal_history(scene, first, last, false), lane_signals, current + 1,
-                        kOutputRows, traffic_light_timeout_s)
-                    : infer_traffic_light_future(past);
+    auto past =
+      signal_tensor(scene, lane_signals, current - INPUT_T, kInputRows, traffic_light_timeout_s);
+    auto future =
+      traffic_light_future == TrafficLightFuture::Recorded
+        ? signal_tensor(scene, lane_signals, current + 1, kOutputRows, traffic_light_timeout_s)
+        : infer_traffic_light_future(past);
     tensors.emplace("lane_traffic_light_past", std::move(past));
     tensors.emplace("lane_traffic_light_future", std::move(future));
 
