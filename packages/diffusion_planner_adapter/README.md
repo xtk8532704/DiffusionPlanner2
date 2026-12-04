@@ -138,6 +138,16 @@ its own coordinate registration. The [Python adapter tests](tests/test_python_ad
 also show how to construct a map and window in memory. Pass `normalize=False`
 to `build()` for raw features.
 
+When the dataset reader exposes the stored `LANELET2_OSM` resource that belongs
+to the loaded geometry, pass it to `SceneInputBuilder(scene.map, map_resource=resource)`.
+The builder verifies the resource digest and uses its bytes to create the native
+context. The caller supplies geometry and resource from the same map entry.
+
+Use `builder.build_batch(windows)` to process several windows that share this
+map. It returns one result per window in input order. Decoded NumPy columns
+are copied directly into the native converter, which assembles the batch
+with the Python GIL released.
+
 Set `validate=False` only for windows that have already passed SDK scene
 validation. The C++ converter still checks the model input requirements.
 
