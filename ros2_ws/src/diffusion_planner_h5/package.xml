@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>diffusion_planner_h5</name>
+  <version>0.0.0</version>
+  <description>Native T4Scene rosbag input for the Diffusion Planner H5 exporter.</description>
+  <maintainer email="temkei.kem@tier4.jp">TIER IV, Inc.</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+  <depend>autoware_lanelet2_extension</depend>
+  <depend>diffusion_planner_adapter</depend>
+  <depend>lanelet2_io</depend>
+  <depend>lanelet2_projection</depend>
+  <depend>libpugixml-dev</depend>
+  <depend>yaml_cpp_vendor</depend>
+  <depend>t4scene_generation</depend>
+  <build_depend>pybind11_vendor</build_depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

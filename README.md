@@ -102,23 +102,26 @@ installed.
 ```bash
 source /opt/ros/humble/setup.bash
 uv sync --python /usr/bin/python3
+uv pip install "pybind11>=2.12"
 mkdir -p ros2_ws/src
 vcs import ros2_ws/src --input ros2_ws/diffusion_planner.repos
 (
   cd ros2_ws
   colcon build --base-paths src ../packages/diffusion_planner_adapter \
-    --packages-up-to diffusion_planner_adapter t4scene_generation autoware_lanelet2_extension_python \
+    --packages-up-to diffusion_planner_h5 \
     --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
     -DT4SCENE_WITH_MAPS=ON -DT4SCENE_GENERATION_PYTHON=ON \
+    -DDIFFUSION_PLANNER_ADAPTER_WITH_PYTHON=ON \
+    "-Dpybind11_DIR=$(../.venv/bin/python -m pybind11 --cmakedir)" \
     -DPython3_EXECUTABLE=/usr/bin/python3
 )
 source ros2_ws/install/setup.bash
 source .venv/bin/activate
-uv pip install ros2_ws/src/deps/T4Scene "pybind11>=2.12"
+uv pip install ros2_ws/src/deps/T4Scene
 ```
 
-Install the [adapter's Python binding](packages/diffusion_planner_adapter/README.md#install-the-python-binding)
-into the active environment, including its library path setup. Then run:
+The ROS workspace installs the native rosbag binding alongside the adapter.
+Run the H5 writer from the active environment.
 
 ```bash
 uv run --no-sync python scripts/dataset/create_h5_dataset.py \
@@ -126,6 +129,13 @@ uv run --no-sync python scripts/dataset/create_h5_dataset.py \
   root=/data/rosbags output_root=/data/diffusion_planner_t4scene_h5 \
   vehicles_json=/path/to/vehicles.json
 ```
+
+The T4Scene generator samples a 3.6-second history grid. The model receives
+30 history rows and the anchor at 10 Hz. Each neighbor history row can reuse
+an observation up to one second old. An observation before the start of the
+grid can therefore fill an early tensor row. The recorded-window SDK keeps
+its existing anchor selection, receipt cutoff for inputs, and future-label
+sampling. The online adapter uses the same history length and freshness limit.
 
 T4Scene export writes `<split>.failed-bags.json` next to the Parquet index.
 It skips recordings without odometry and records their paths and failure

@@ -37,10 +37,10 @@ def test_route_receipt_after_anchor_and_empty_rejected_chunk():
 def test_window_without_active_route_is_skipped():
     stamps = np.array([0, 100, 200], dtype=np.int64)
     reader = Mock(odometry_ns=stamps, history_ns=100, future_ns=100, interval_ns=100)
-    reader.bag_path.name = "recording"
+    reader._map = object()
     reader.timestamps.return_value = stamps
     reader.source.window_anchors.return_value = stamps
-    reader.source.build_recorded_window.return_value.route = None
+    reader.source.frame.return_value = None
     reader.create_frame_record.side_effect = lambda anchor: (
         RosbagFrameReader.create_frame_record(reader, anchor)
     )
@@ -50,8 +50,12 @@ def test_window_without_active_route_is_skipped():
 
     chunk = generator.next_chunk(16)
 
-    reader.source.build_recorded_window.assert_called_once_with(100, "recording-100")
-    reader._adapter.build_training.assert_not_called()
+    reader.source.frame.assert_called_once_with(
+        100,
+        reader._map,
+        reader.traffic_light_timeout_s,
+        reader.neighbor_observation_timeout_s,
+    )
     assert generator.done and generator.failed_frames == 0
     assert generator.warnings == []
     assert chunk["metadata"]["frame_time_ns"].shape == (0,)

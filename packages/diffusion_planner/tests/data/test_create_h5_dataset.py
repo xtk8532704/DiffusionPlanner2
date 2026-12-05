@@ -67,7 +67,7 @@ def test_overwrite_preserves_fully_failed_bag(tmp_path, monkeypatch, failed_spli
         def __exit__(self, *_):
             return False
 
-        def map(self, _fn, _jobs):
+        def map(self, _fn, _jobs, *, chunksize=1):
             return results
 
     monkeypatch.setattr(generator, "ProcessPoolExecutor", InlinePool)

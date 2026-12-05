@@ -48,7 +48,7 @@ SPLITS = ("train", "valid", "auto", "sft_train", "sft_valid")
 # chunk stays well below glibc's mmap threshold (32 MB) and its memory is reused.
 CHUNK_CANDIDATES = 16
 # Change when the producer changes frame selection or the values it writes.
-SHARD_PRODUCER = "t4scene-diffusion-planner-v3"
+SHARD_PRODUCER = "t4scene-diffusion-planner-v4"
 VEHICLE_LABELS = ("car", "truck", "bus")
 
 hdf5plugin.register(filters="zstd")
@@ -273,7 +273,9 @@ def producer_fingerprint() -> bytes:
     """Hash the exporter and the SDK and adapter loaded by this Linux ROS worker."""
     adapter = import_module("diffusion_planner_adapter")
     generator = import_module("t4scene_generation")
+    native = import_module("diffusion_planner_h5")
     modules = {
+        Path(native.__file__),
         Path(__file__),
         Path(import_module("diffusion_planner.data.scene_h5").__file__),
         Path(adapter.__file__),
@@ -286,7 +288,12 @@ def producer_fingerprint() -> bytes:
         if len(parts) == 6:
             library = Path(parts[5])
             if library.name.startswith(
-                ("libdiffusion_planner_adapter.so", "libt4scene")
+                (
+                    "libdiffusion_planner_adapter.so",
+                    "libt4scene",
+                    "libautoware_lanelet2_extension",
+                    "liblanelet2",
+                )
             ):
                 modules.add(library)
     digest = hashlib.sha256(version("t4scene").encode())
@@ -688,6 +695,13 @@ def main(config: DictConfig) -> None:
         )
         for split in splits
     }
+    workers = int(config.jobs)
+    chunk_size = 1
+    if backend == "t4scene":
+        # Each ProcessPool chunk stays on one worker. Keep nearby bags on the
+        # same map, and leave enough chunks for the pool to absorb slow bags.
+        entries.sort(key=lambda entry: entry.map_path)
+        chunk_size = max(1, min(4, len(entries) // (4 * workers)))
     packed = [
         (entry, vehicles[entry.project_id], worker_configs[entry.split])
         for entry in entries
@@ -713,10 +727,14 @@ def main(config: DictConfig) -> None:
     try:
         with (
             warning_log_path.open("w", encoding="utf-8") as warning_log,
-            ProcessPoolExecutor(max_workers=int(config.jobs)) as executor,
+            ProcessPoolExecutor(max_workers=workers) as executor,
         ):
             progress = tqdm(
-                zip(entries, executor.map(process_bag, packed), strict=True),
+                zip(
+                    entries,
+                    executor.map(process_bag, packed, chunksize=chunk_size),
+                    strict=True,
+                ),
                 total=len(entries),
                 unit="bag",
                 smoothing=0.0,
