@@ -131,11 +131,12 @@ uv run --no-sync python scripts/dataset/create_h5_dataset.py \
 ```
 
 The T4Scene generator samples a 3.6-second history grid. The model receives
-30 history rows and the anchor at 10 Hz. Each neighbor history row can reuse
-an observation up to one second old. An observation before the start of the
-grid can therefore fill an early tensor row. The recorded-window SDK keeps
+30 history rows and the anchor at 10 Hz. The existing tracking resampling
+profile lets an observation before the start of the grid support an early
+tensor row. The adapter carries forward the last observed pose through
+history gaps for tracks selected at the anchor. The recorded-window SDK keeps
 its existing anchor selection, receipt cutoff for inputs, and future-label
-sampling. The online adapter uses the same history length and freshness limit.
+sampling.
 
 T4Scene export writes `<split>.failed-bags.json` next to the Parquet index.
 It skips recordings without odometry and records their paths and failure

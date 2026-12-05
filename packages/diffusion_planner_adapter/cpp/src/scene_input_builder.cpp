@@ -47,7 +47,6 @@ constexpr int64_t kHistoryNanoseconds =
 constexpr int64_t kTimestampToleranceNanoseconds = 1'000;
 constexpr auto kHistorySteps = static_cast<size_t>(kHistoryNanoseconds / kStepNanoseconds);
 constexpr auto kInputRows = static_cast<size_t>(INPUT_T_WITH_CURRENT);
-constexpr double kNeighborHistoryMaxAgeS = 1.0;
 constexpr auto kOutputRows = static_cast<size_t>(OUTPUT_T);
 using PoseMatrix = Eigen::Matrix<double, 4, 4, Eigen::RowMajor>;
 using ModelPose = std::array<float, POSE_DIM>;
@@ -454,11 +453,11 @@ std::vector<std::string> add_neighbor_tensors(
       }
     }
   }
-  // Use the same freshness limit as the online and recording sampling profiles.
+  // Online and training both hold the last pose through history gaps for anchor tracks.
   tensors.emplace(
     "neighbor_agents_past", neighbor_poses(
                               scene, rows, track_ids, scene_to_ego, scene.current_index - INPUT_T,
-                              kInputRows, kNeighborHistoryMaxAgeS));
+                              kInputRows, std::nullopt));
   tensors.emplace("agent_shape", std::move(shapes));
   tensors.emplace("agent_label", std::move(labels));
   return track_ids;

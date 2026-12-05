@@ -385,22 +385,20 @@ TEST(SceneInputBuilder, ReadsSlicedNeighborPoseColumnsAndMasks)
   EXPECT_FLOAT_EQ(history(0, current_index, 2), -1.0F);
 }
 
-TEST(SceneInputBuilder, UsesEarlierRowsForThreeSecondNeighborHistoryWithOneSecondMaxAge)
+TEST(SceneInputBuilder, UsesEarlierRowsAndHoldsNeighborPoseThroughHistoryGaps)
 {
   const auto map = make_map();
   const auto context = build_map_context(map);
   auto scene = make_scene(map);
   // This fixture exposes 36 sampled history rows while the tensor starts at row 6.
   constexpr size_t anchor = 36;
-  constexpr size_t first_output = anchor - INPUT_T;
   scene.current_index = anchor;
   auto & sequence = scene.annotations.emplace();
   sequence.available = t4scene::Array<bool>({sample_count});
   sequence.available.set(0, true);
   sequence.available.set(anchor, true);
   sequence.timestamps_ns.emplace(std::vector<uint64_t>{sample_count});
-  const auto first_time = scene.timestamps_ns.at(first_output);
-  sequence.timestamps_ns->set(0, first_time - 1'000'000'000);
+  sequence.timestamps_ns->set(0, scene.timestamps_ns.at(0));
   sequence.timestamps_ns->set(anchor, scene.timestamps_ns.at(anchor));
   sequence.box_offsets.emplace(std::vector<uint64_t>{sample_count + 1});
   for (size_t row = 1; row <= sample_count; ++row) {
@@ -419,8 +417,8 @@ TEST(SceneInputBuilder, UsesEarlierRowsForThreeSecondNeighborHistoryWithOneSecon
   ASSERT_TRUE(result.has_value()) << result.error();
   const auto & history = result->tensors.at("neighbor_agents_past");
   ASSERT_EQ(history.shape()[1], 31U);
-  EXPECT_FLOAT_EQ(history(0, 0, 0), 5.F);  // Exact age of 1.0 s is allowed.
-  EXPECT_FLOAT_EQ(history(0, 1, 0), 0.F);  // The same pose is stale 0.1 s later.
+  EXPECT_FLOAT_EQ(history(0, 0, 0), 5.F);
+  EXPECT_FLOAT_EQ(history(0, 29, 0), 5.F);  // The anchor track reappears after a gap.
   EXPECT_FLOAT_EQ(history(0, 30, 0), 7.F);
 }
 

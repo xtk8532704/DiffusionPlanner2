@@ -172,6 +172,8 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(tmp_path, monke
     assert history[0, 0, 0] == pytest.approx(
         6.0
     )  # 3.0 s grid row uses the 2.0 s observation.
-    assert not history[0, 1].any()  # At the next row the older observation is stale.
+    assert history[0, 29, 0] == pytest.approx(
+        6.0
+    )  # Carry through the gap before the anchor.
     assert history[0, -1, 0] == pytest.approx(8.0)
     assert tensors["neighbor_agents_future"][0, 0, 0] == pytest.approx(9.0)
