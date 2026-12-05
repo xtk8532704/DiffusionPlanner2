@@ -385,6 +385,45 @@ TEST(SceneInputBuilder, ReadsSlicedNeighborPoseColumnsAndMasks)
   EXPECT_FLOAT_EQ(history(0, current_index, 2), -1.0F);
 }
 
+TEST(SceneInputBuilder, UsesEarlierRowsForThreeSecondNeighborHistoryWithOneSecondMaxAge)
+{
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  // This fixture exposes 36 sampled history rows while the tensor starts at row 6.
+  constexpr size_t anchor = 36;
+  constexpr size_t first_output = anchor - INPUT_T;
+  scene.current_index = anchor;
+  auto & sequence = scene.annotations.emplace();
+  sequence.available = t4scene::Array<bool>({sample_count});
+  sequence.available.set(0, true);
+  sequence.available.set(anchor, true);
+  sequence.timestamps_ns.emplace(std::vector<uint64_t>{sample_count});
+  const auto first_time = scene.timestamps_ns.at(first_output);
+  sequence.timestamps_ns->set(0, first_time - 1'000'000'000);
+  sequence.timestamps_ns->set(anchor, scene.timestamps_ns.at(anchor));
+  sequence.box_offsets.emplace(std::vector<uint64_t>{sample_count + 1});
+  for (size_t row = 1; row <= sample_count; ++row) {
+    sequence.box_offsets->set(row, row <= anchor ? 1 : 2);
+  }
+  auto & boxes = sequence.values.boxes.emplace();
+  boxes.positions = t4scene::Array<double>::from_values({6., 0., 0., 8., 0., 0.}, {2, 3});
+  boxes.orientations =
+    t4scene::Array<double>::from_values({0., 0., 0., 1., 0., 0., 0., 1.}, {2, 4});
+  boxes.labels = t4scene::Array<int64_t>::from_values({2, 2}, {2});
+  boxes.dimensions =
+    t4scene::Array<double>::from_values({2., 4., 1.5, 2., 4., 1.5}, {2, 3});
+  boxes.track_ids = std::vector<std::optional<std::string>>{"car", "car"};
+
+  const auto result = build_scene_input(scene, *context);
+  ASSERT_TRUE(result.has_value()) << result.error();
+  const auto & history = result->tensors.at("neighbor_agents_past");
+  ASSERT_EQ(history.shape()[1], 31U);
+  EXPECT_FLOAT_EQ(history(0, 0, 0), 5.F);  // Exact age of 1.0 s is allowed.
+  EXPECT_FLOAT_EQ(history(0, 1, 0), 0.F);  // The same pose is stale 0.1 s later.
+  EXPECT_FLOAT_EQ(history(0, 30, 0), 7.F);
+}
+
 TEST(SceneInputBuilder, TrainingTargetsFollowAnchorTrackRowsAndNeverUsePastObservations)
 {
   const auto map = make_map();

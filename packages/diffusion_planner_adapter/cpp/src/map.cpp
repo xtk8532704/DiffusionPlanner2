@@ -509,7 +509,8 @@ std::optional<size_t> find_closest_segment_index(
 
 bool is_inside_lane_mask(const Eigen::Vector4d & ego_point);
 xt::xarray<float> create_polyline_tensor(
-  const std::vector<MapPolyline> & elements, const Eigen::Matrix4d & transform_matrix,
+  const std::vector<MapPolyline> & elements, const std::vector<size_t> & candidates,
+  const Eigen::Matrix4d & transform_matrix,
   int64_t num_elements, int64_t num_points);
 }  // namespace
 
@@ -519,28 +520,29 @@ std::unique_ptr<LaneSegmentContext> build_map_context(
   return std::make_unique<LaneSegmentContext>(lanelet_map_ptr);
 }
 
-class LaneSegmentContext::LaneSegmentIndex
+class LaneSegmentContext::GeometryIndex
 {
 public:
-  explicit LaneSegmentIndex(const std::vector<LaneSegment> & segments)
-  : segment_count_(segments.size())
+  template<class Element>
+  GeometryIndex(const std::vector<Element> & elements, Polyline Element::* points)
+  : element_count_(elements.size())
   {
     std::vector<Entry> entries;
-    entries.reserve(segments.size());
-    for (size_t i = 0; i < segments.size(); ++i) {
-      const auto & centerline = segments[i].centerline;
-      if (centerline.size() < 2) {
+    entries.reserve(elements.size());
+    for (size_t i = 0; i < elements.size(); ++i) {
+      const auto & line = elements[i].*points;
+      if (line.empty()) {
         continue;
       }
-      if (!std::all_of(centerline.begin(), centerline.end(), [](const auto & point) {
+      if (!std::all_of(line.begin(), line.end(), [](const auto & point) {
             return point.allFinite();
           })) {
         unindexed_.push_back(i);
         continue;
       }
-      Eigen::Vector3d lower = centerline.front();
+      Eigen::Vector3d lower = line.front();
       Eigen::Vector3d upper = lower;
-      for (const auto & point : centerline) {
+      for (const auto & point : line) {
         lower = lower.cwiseMin(point);
         upper = upper.cwiseMax(point);
       }
@@ -553,7 +555,7 @@ public:
   {
     const auto bounds = search_box(map_to_ego);
     if (!bounds) {
-      std::vector<size_t> indices(segment_count_);
+      std::vector<size_t> indices(element_count_);
       std::iota(indices.begin(), indices.end(), size_t{0});
       return indices;
     }
@@ -612,7 +614,7 @@ private:
     return Box{as_point(lower), as_point(upper)};
   }
 
-  const size_t segment_count_;
+  const size_t element_count_;
   std::vector<size_t> unindexed_;
   Tree tree_;
 };
@@ -622,7 +624,13 @@ LaneSegmentContext::LaneSegmentContext(
   const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map_ptr)
 : lanelet_map_(convert_to_internal_lanelet_map(lanelet_map_ptr)),
   lanelet_id_to_array_index_(create_lane_id_to_array_index_map(lanelet_map_.lane_segments)),
-  lane_segment_index_(std::make_shared<LaneSegmentIndex>(lanelet_map_.lane_segments))
+  lane_segment_index_(
+    std::make_shared<GeometryIndex>(lanelet_map_.lane_segments, &LaneSegment::centerline)),
+  intersection_index_(
+    std::make_shared<GeometryIndex>(lanelet_map_.intersection_areas, &MapPolyline::points)),
+  stop_line_index_(std::make_shared<GeometryIndex>(lanelet_map_.stop_lines, &MapPolyline::points)),
+  road_border_index_(
+    std::make_shared<GeometryIndex>(lanelet_map_.road_borders, &MapPolyline::points))
 {
   if (lanelet_map_.lane_segments.empty()) {
     throw std::runtime_error("No lane segments found in the map");
@@ -633,7 +641,8 @@ xt::xarray<float> LaneSegmentContext::create_intersection_area_tensor(
   const Eigen::Matrix4d & transform_matrix) const
 {
   return create_polyline_tensor(
-    lanelet_map_.intersection_areas, transform_matrix, NUM_INTERSECTION_AREAS,
+    lanelet_map_.intersection_areas, intersection_index_->candidates(transform_matrix),
+    transform_matrix, NUM_INTERSECTION_AREAS,
     POINTS_PER_INTERSECTION_AREA);
 }
 
@@ -641,14 +650,16 @@ xt::xarray<float> LaneSegmentContext::create_stop_line_tensor(
   const Eigen::Matrix4d & transform_matrix) const
 {
   return create_polyline_tensor(
-    lanelet_map_.stop_lines, transform_matrix, NUM_STOP_LINES, POINTS_PER_STOP_LINE);
+    lanelet_map_.stop_lines, stop_line_index_->candidates(transform_matrix), transform_matrix,
+    NUM_STOP_LINES, POINTS_PER_STOP_LINE);
 }
 
 xt::xarray<float> LaneSegmentContext::create_road_border_tensor(
   const Eigen::Matrix4d & transform_matrix) const
 {
   return create_polyline_tensor(
-    lanelet_map_.road_borders, transform_matrix, NUM_ROAD_BORDERS, POINTS_PER_ROAD_BORDER);
+    lanelet_map_.road_borders, road_border_index_->candidates(transform_matrix), transform_matrix,
+    NUM_ROAD_BORDERS, POINTS_PER_ROAD_BORDER);
 }
 
 std::vector<int64_t> LaneSegmentContext::select_route_segment_indices(
@@ -962,7 +973,8 @@ xt::xarray<float> sample_route_waypoints(
 namespace
 {
 xt::xarray<float> create_polyline_tensor(
-  const std::vector<MapPolyline> & elements, const Eigen::Matrix4d & transform_matrix,
+  const std::vector<MapPolyline> & elements, const std::vector<size_t> & candidates,
+  const Eigen::Matrix4d & transform_matrix,
   const int64_t num_elements, const int64_t num_points)
 {
   struct PolylineWithDistance
@@ -971,14 +983,15 @@ xt::xarray<float> create_polyline_tensor(
     double min_distance;
   };
   std::vector<PolylineWithDistance> selected;
-  selected.reserve(elements.size());
+  selected.reserve(candidates.size());
 
   const auto in_lane_mask = [&](const LanePoint & point) {
     const Eigen::Vector4d transformed_point =
       transform_matrix * Eigen::Vector4d(point.x(), point.y(), point.z(), 1.0);
     return is_inside_lane_mask(transformed_point);
   };
-  for (const auto & element : elements) {
+  for (const auto index : candidates) {
+    const auto & element = elements[index];
     // Skip out-of-range polylines before allocating points or computing distances.
     if (std::none_of(element.points.begin(), element.points.end(), in_lane_mask)) {
       continue;

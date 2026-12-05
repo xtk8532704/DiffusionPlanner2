@@ -178,10 +178,13 @@ public:
   xt::xarray<float> create_road_border_tensor(const Eigen::Matrix4d & transform_matrix) const;
 
 private:
-  class LaneSegmentIndex;
+  class GeometryIndex;
   const LaneletMap lanelet_map_;
   const std::map<lanelet::Id, std::vector<size_t>> lanelet_id_to_array_index_;
-  const std::shared_ptr<const LaneSegmentIndex> lane_segment_index_;
+  const std::shared_ptr<const GeometryIndex> lane_segment_index_;
+  const std::shared_ptr<const GeometryIndex> intersection_index_;
+  const std::shared_ptr<const GeometryIndex> stop_line_index_;
+  const std::shared_ptr<const GeometryIndex> road_border_index_;
 };
 
 /**
