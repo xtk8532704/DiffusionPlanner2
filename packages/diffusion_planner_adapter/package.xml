@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>diffusion_planner_adapter</name>
+  <version>0.0.0</version>
+  <description>Convert T4Scene windows into Diffusion Planner input tensors.</description>
+  <maintainer email="temkei.kem@tier4.jp">TIER IV, Inc.</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>cmake</buildtool_depend>
+  <build_depend>boost</build_depend>
+  <depend>eigen</depend>
+  <depend>lanelet2_core</depend>
+  <depend>libexpected-dev</depend>
+  <depend version_eq="0.1.0">t4scene</depend>
+  <depend>xtensor</depend>
+
+  <test_depend>libgtest-dev</test_depend>
+
+  <export>
+    <build_type>cmake</build_type>
+  </export>
+</package>
