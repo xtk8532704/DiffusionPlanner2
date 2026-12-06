@@ -20,12 +20,15 @@ frame_interval:
   sft_train: ${.train}
   sft_valid: ${.valid}
 jobs: 200
+# Use t4scene with route_type=ego_start to export through the standalone adapter.
+backend: legacy
 # Optional cap on the number of bags processed per split.
 limit: null
 
 # Existing complete H5 shards can be reused to reconstruct a new Parquet index.
 resume: true
-# Regenerate existing H5 shards and replace an existing index.
+# Start a new shard generation and replace the index after the new shards are ready.
+# To continue an interrupted overwrite, set overwrite=false and resume=true.
 overwrite: false
 compression: zstd
 

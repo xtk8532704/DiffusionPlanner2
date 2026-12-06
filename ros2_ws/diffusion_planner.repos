@@ -46,3 +46,7 @@ repositories:
     type: git
     url: https://github.com/tier4/pilot_auto_sensing_perception.git
     version: b37e69bd71b0ff9929e0a5a3b320a57f35dd0e85 # dev
+  deps/T4Scene:
+    type: git
+    url: https://github.com/tier4/T4Scene.git
+    version: v0.1.0
