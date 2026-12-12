@@ -16,6 +16,7 @@ from functools import lru_cache
 from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -40,7 +41,8 @@ from diffusion_planner.data.scene_h5 import (
     BagInputError,
     RosbagFrameReader,
     VehicleParameters,
-    validate_timeouts,
+    generation_profile_path,
+    validate_neighbor_timeout,
     vehicle_box_offsets,
 )
 from diffusion_planner.version import DATASET_FORMAT_NAME, DATASET_FORMAT_VERSION
@@ -117,7 +119,7 @@ class WorkerConfig:
     frame_interval_s: float
     min_travel_distance: float
     topic_drop_thresholds: dict[str, float]
-    traffic_light_timeout_s: float | None
+    generation_profile: str | None
     neighbor_observation_timeout_s: float
     route_type: str
     agent_width_offsets: dict[str, float]
@@ -173,7 +175,7 @@ def build_t4scene_generator(
         vehicle,
         frame_interval_s=config.frame_interval_s,
         route_type=config.route_type,
-        traffic_light_timeout_s=config.traffic_light_timeout_s,
+        generation_profile=config.generation_profile,
         neighbor_observation_timeout_s=config.neighbor_observation_timeout_s,
         agent_width_offsets=config.agent_width_offsets,
         agent_front_extensions=config.agent_front_extensions,
@@ -308,7 +310,7 @@ def producer_fingerprint() -> bytes:
 def generation_fingerprint(config: WorkerConfig, vehicle: VehicleParameters) -> str:
     """Identify settings that affect the shard, independent of where it is written."""
     settings = asdict(config)
-    for key in ("output_root", "index_root", "resume"):
+    for key in ("output_root", "index_root", "resume", "generation_profile"):
         settings.pop(key)
     if any(config.agent_width_offsets.values()) or any(
         config.agent_front_extensions.values()
@@ -318,7 +320,7 @@ def generation_fingerprint(config: WorkerConfig, vehicle: VehicleParameters) -> 
     payload = json.dumps(
         {"settings": settings, "vehicle": asdict(vehicle)}, sort_keys=True
     ).encode()
-    profile = import_module("diffusion_planner_adapter").window_profile().read_bytes()
+    profile = generation_profile_path(config.generation_profile).read_bytes()
     digest = hashlib.sha256(profile)
     digest.update(payload)
     digest.update(producer_fingerprint())
@@ -645,13 +647,8 @@ def main(config: DictConfig) -> None:
     route_type = str(config.route_type)
     if route_type not in ("ego_start", "segment_start"):
         raise ValueError(f"invalid route_type: {route_type!r}")
-    traffic_light_timeout_s = config.traffic_light_timeout_s
-    if traffic_light_timeout_s is not None:
-        traffic_light_timeout_s = float(traffic_light_timeout_s)
-    validate_timeouts(
-        traffic_light_timeout_s,
-        float(config.neighbor_observation_timeout_s),
-    )
+    profile = generation_profile_path(config.generation_profile)
+    validate_neighbor_timeout(float(config.neighbor_observation_timeout_s))
     requested_splits = [str(split) for split in config.splits]
     invalid = sorted(set(requested_splits) - set(SPLITS))
     if not requested_splits or invalid:
@@ -688,13 +685,17 @@ def main(config: DictConfig) -> None:
                     raise RuntimeError(
                         f"an H5 export is already using {directory} for {split}"
                     ) from error
+        # All workers and resume fingerprints must see the same YAML, even if
+        # the source file is edited during a long export.
+        snapshot = Path(locks.enter_context(TemporaryDirectory())) / "window.yaml"
+        snapshot.write_bytes(profile.read_bytes())
         export_h5(
             config,
             root,
             output_root,
             index_root,
             requested_splits,
-            traffic_light_timeout_s,
+            str(snapshot),
         )
 
 
@@ -709,7 +710,7 @@ def shutdown_now(executor: Any) -> None:
 
 
 def export_h5(
-    config, root, output_root, index_root, requested_splits, traffic_light_timeout_s
+    config, root, output_root, index_root, requested_splits, profile
 ):
     """Generate one export while holding the output and index directory locks."""
     entries = discover_bags(root, requested_splits)
@@ -747,7 +748,10 @@ def export_h5(
         index_root / f".h5-export-{'-'.join(requested_splits)}.in-progress.json"
     )
     settings = OmegaConf.to_container(config, resolve=True)
-    settings["traffic_light_timeout_s"] = traffic_light_timeout_s
+    settings.pop("generation_profile")
+    settings["generation_profile_sha256"] = hashlib.sha256(
+        generation_profile_path(profile).read_bytes()
+    ).hexdigest()
     for key in ("root", "output_root", "index_root", "overwrite", "resume", "jobs"):
         settings.pop(key)
     plan_id = hashlib.sha256(
@@ -797,7 +801,7 @@ def export_h5(
                 str(topic): float(limit)
                 for topic, limit in config.topic_drop_thresholds.items()
             },
-            traffic_light_timeout_s=traffic_light_timeout_s,
+            generation_profile=profile,
             neighbor_observation_timeout_s=float(config.neighbor_observation_timeout_s),
             route_type=str(config.route_type),
             agent_width_offsets=width_offsets,

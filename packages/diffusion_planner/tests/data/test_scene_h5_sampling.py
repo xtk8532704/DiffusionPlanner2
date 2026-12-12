@@ -1,12 +1,14 @@
+from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import numpy as np
 import pytest
+import yaml
 
 from diffusion_planner.data.scene_h5 import (
     BagFrameGenerator,
     RosbagFrameReader,
-    validate_timeouts,
+    validate_neighbor_timeout,
 )
 
 
@@ -61,8 +63,46 @@ def test_window_without_active_route_is_skipped():
 
 
 @pytest.mark.parametrize("invalid", [-1.0, float("inf"), float("nan")])
-def test_invalid_timeouts(invalid):
-    with pytest.raises(ValueError, match="traffic_light_timeout_s"):
-        validate_timeouts(invalid, 0.0)
+def test_invalid_neighbor_timeout(invalid):
     with pytest.raises(ValueError, match="neighbor_observation_timeout_s"):
-        validate_timeouts(0.0, invalid)
+        validate_neighbor_timeout(invalid)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("mode", "range"),
+        ("grid", {"interval_ns": 200000000}),
+        ("frames", {"scene": "base_link", "body": "base_link"}),
+    ],
+)
+def test_custom_profile_preserves_model_grid_and_frames(
+    tmp_path, monkeypatch, key, value
+):
+    from diffusion_planner.data import scene_h5
+
+    reference = {
+        "mode": "window",
+        "grid": {"interval_ns": 100000000, "history_steps": 36, "future_steps": 80},
+        "frames": {"scene": "map", "body": "base_link"},
+    }
+    base = tmp_path / "default.yaml"
+    base.write_text(yaml.safe_dump(reference))
+    selected = tmp_path / "custom.yaml"
+    selected.write_text(yaml.safe_dump({**reference, key: value}))
+    native = Mock()
+    adapter = SimpleNamespace(
+        window_profile=lambda: base,
+        RouteType=SimpleNamespace(EGO_START=0, SEGMENT_START=1),
+        BuilderParam=lambda **_: None,
+    )
+    monkeypatch.setattr(
+        scene_h5, "import_module",
+        lambda name: native if name == "diffusion_planner_h5" else adapter,
+    )
+    with pytest.raises(ValueError, match="model grid and frames"):
+        RosbagFrameReader(
+            "bag", "map.osm", scene_h5.VehicleParameters(3.7, 4.5, 2.0, 2.8),
+            generation_profile=selected,
+        )
+    native.RecordedBag.assert_not_called()

@@ -47,6 +47,9 @@ def export(tmp_path, monkeypatch):
     config.vehicles_json = str(tmp_path / "vehicles.json")
     config.compression = None
     config.jobs = 1
+    profile = tmp_path / "window.yaml"
+    profile.write_text("mode: window\n")
+    config.generation_profile = str(profile)
     Path(config.vehicles_json).write_text(
         json.dumps(
             {
@@ -188,6 +191,23 @@ def test_long_bag_runs_before_shorter_bag_on_the_same_map(export):
     assert export.rows()[1] == [102, 101]
 
 
+def test_export_uses_one_profile_even_if_the_source_changes(export, monkeypatch):
+    script = import_module("scripts.dataset.create_h5_dataset")
+    build = script.build_t4scene_generator
+    source = Path(export.config.generation_profile)
+    original = source.read_bytes()
+    observed = []
+
+    def edit_during_export(entry, vehicle, config):
+        observed.append(Path(config.generation_profile).read_bytes())
+        source.write_text("mode: range\n")
+        return build(entry, vehicle, config)
+
+    monkeypatch.setattr(script, "build_t4scene_generator", edit_during_export)
+    export.run()
+    assert observed == [original, original]
+
+
 def test_overwrite_omits_failed_bag_without_retiring_old_shards(export):
     export.run()
     old_paths, _ = export.rows()
@@ -219,6 +239,13 @@ def test_interrupted_overwrite_preserves_index_and_resumes(export):
 
     export.config.overwrite = False
     export.results[str(export.bags[1])] = 202
+    profile = Path(export.config.generation_profile)
+    moved = profile.with_name("relocated.yaml")
+    moved.write_text("mode: range\n")
+    export.config.generation_profile = str(moved)
+    with pytest.raises(ValueError, match="cannot resume a different export"):
+        export.run()
+    moved.write_bytes(profile.read_bytes())
     export.generated.clear()
     export.run()
     new_paths, times = export.rows()
@@ -372,3 +399,36 @@ def test_compression_must_be_readable_by_the_dataloader(export):
     export.config.compression = "gzip"
     with pytest.raises(ValueError, match="compression must be zstd or null"):
         export.run()
+
+
+def test_resume_identity_tracks_profile_contents_not_location(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    repo = Path(__file__).resolve().parents[4]
+    monkeypatch.syspath_prepend(str(repo))
+    script = import_module("scripts.dataset.create_h5_dataset")
+    monkeypatch.setattr(script, "producer_fingerprint", lambda: b"fixed-build")
+    profile = tmp_path / "window.yaml"
+    moved = tmp_path / "moved.yaml"
+    profile.write_text("resampling: {traffic_lights: {max_age_ns: 200000000}}\n")
+    moved.write_bytes(profile.read_bytes())
+    config = script.WorkerConfig(
+        output_root="output",
+        index_root="indexes",
+        frame_interval_s=0.1,
+        min_travel_distance=0,
+        topic_drop_thresholds={},
+        generation_profile=str(profile),
+        neighbor_observation_timeout_s=0.3,
+        route_type="segment_start",
+        agent_width_offsets={"car": 0.0},
+        agent_front_extensions={"car": 0.0},
+        compression="zstd",
+        resume=True,
+    )
+    vehicle = script.VehicleParameters(3.7, 4.5, 2.0, 2.8)
+    original = script.generation_fingerprint(config, vehicle)
+    relocated = replace(config, generation_profile=str(moved))
+    assert script.generation_fingerprint(relocated, vehicle) == original
+    moved.write_text("resampling: {traffic_lights: {max_age_ns: 300000000}}\n")
+    assert script.generation_fingerprint(relocated, vehicle) != original
