@@ -36,8 +36,9 @@ compression: zstd
 # keys beyond these four, are ignored.
 vehicles_json: ???
 
-# A shorter value tightens the sampling profile's age limit in the Scene generator.
-traffic_light_timeout_s: null
+# T4Scene window YAML. null uses the adapter's installed model profile.
+# Configure traffic-light age and other sampling policy in this file.
+generation_profile: null
 neighbor_observation_timeout_s: 0.3
 # Match the route start used by the model's inference configuration.
 route_type: segment_start

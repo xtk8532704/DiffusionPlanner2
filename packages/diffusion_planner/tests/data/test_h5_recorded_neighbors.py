@@ -6,6 +6,7 @@ from pathlib import Path
 
 import h5py
 import pytest
+import yaml
 from omegaconf import OmegaConf
 
 from diffusion_planner.data.h5_layout import read_frame
@@ -13,7 +14,7 @@ from diffusion_planner.data.h5_layout import read_frame
 
 @pytest.mark.parametrize(
     "route_type,first_waypoint,light_timeout",
-    [("ego_start", 0.0, None), ("segment_start", -10.0, 0.05)],
+    [("ego_start", 0.0, None), ("segment_start", -10.0, 0.05), ("segment_start", -10.0, 0.3)],
 )
 def test_recorded_window_sampling(
     tmp_path, monkeypatch, route_type, first_waypoint, light_timeout
@@ -109,8 +110,8 @@ def test_recorded_window_sampling(
             ],
         )
     ]
-    stamp(lights.stamp, anchor)
-    record("/perception/traffic_light_recognition/traffic_signals", lights, anchor)
+    stamp(lights.stamp, anchor - 250_000_000)
+    record("/perception/traffic_light_recognition/traffic_signals", lights, anchor - 200_000_000)
 
     for measured, received, x in (
         (2 * 10**9, 2 * 10**9, 6.0),
@@ -192,10 +193,17 @@ def test_recorded_window_sampling(
     )
     output = tmp_path / "h5"
     config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
+    profile = None
+    if light_timeout is not None:
+        adapter = import_module("diffusion_planner_adapter")
+        sampling = yaml.safe_load(adapter.window_profile().read_text())
+        sampling["resampling"]["traffic_lights"]["max_age_ns"] = round(light_timeout * 1e9)
+        profile = tmp_path / "window.yaml"
+        profile.write_text(yaml.safe_dump(sampling))
     config.merge_with(
         {
             "route_type": route_type,
-            "traffic_light_timeout_s": light_timeout,
+            "generation_profile": None if profile is None else str(profile),
             "root": str(root),
             "output_root": str(output),
             "vehicles_json": str(vehicles),
@@ -225,6 +233,12 @@ def test_recorded_window_sampling(
             0.2 if light_timeout is None else light_timeout
         )
         tensors = read_frame(shard, 0)
+    current_lights = tensors["lane_traffic_light_past"][:, -1]
+    if light_timeout == 0.3:
+        assert current_lights[:, 2].sum() > 0  # A 250-ms-old red is still visible.
+    else:
+        assert not current_lights[:, :3].any()
+        assert current_lights[0, 3] == 1  # The same report becomes Unknown at 200/50 ms.
     assert tensors["route_waypoints"][0, 0] == pytest.approx(first_waypoint)
     history = tensors["neighbor_agents_past"]
     assert history.shape[1] == 31
@@ -236,8 +250,5 @@ def test_recorded_window_sampling(
     )  # Carry through the gap before the anchor.
     assert history[0, -1, 0] == pytest.approx(8.0)
     assert tensors["neighbor_agents_future"][0, 0, 0] == pytest.approx(9.0)
-    assert tensors["lane_traffic_light_past"][0, -1, 2] == 1.0  # Red at the decision.
     future_lights = tensors["lane_traffic_light_future"]
-    first_channel = 2 if light_timeout is None else 3  # Red or Unknown.
-    assert future_lights[0, 0, first_channel] == 1.0
-    assert future_lights[0, 2, 3] == 1.0  # Unknown after the profile's 200 ms limit.
+    assert future_lights[0, :, 3].all()  # At least 350 ms old throughout the future.

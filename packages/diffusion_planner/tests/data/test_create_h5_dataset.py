@@ -47,6 +47,9 @@ def export(tmp_path, monkeypatch):
     config.vehicles_json = str(tmp_path / "vehicles.json")
     config.compression = None
     config.jobs = 1
+    profile = tmp_path / "window.yaml"
+    profile.write_text("mode: window\n")
+    config.generation_profile = str(profile)
     Path(config.vehicles_json).write_text(
         json.dumps(
             {
@@ -372,3 +375,36 @@ def test_compression_must_be_readable_by_the_dataloader(export):
     export.config.compression = "gzip"
     with pytest.raises(ValueError, match="compression must be zstd or null"):
         export.run()
+
+
+def test_resume_identity_tracks_profile_contents_not_location(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    repo = Path(__file__).resolve().parents[4]
+    monkeypatch.syspath_prepend(str(repo))
+    script = import_module("scripts.dataset.create_h5_dataset")
+    monkeypatch.setattr(script, "producer_fingerprint", lambda: b"fixed-build")
+    profile = tmp_path / "window.yaml"
+    moved = tmp_path / "moved.yaml"
+    profile.write_text("resampling: {traffic_lights: {max_age_ns: 200000000}}\n")
+    moved.write_bytes(profile.read_bytes())
+    config = script.WorkerConfig(
+        output_root="output",
+        index_root="indexes",
+        frame_interval_s=0.1,
+        min_travel_distance=0,
+        topic_drop_thresholds={},
+        generation_profile=str(profile),
+        neighbor_observation_timeout_s=0.3,
+        route_type="segment_start",
+        agent_width_offsets={"car": 0.0},
+        agent_front_extensions={"car": 0.0},
+        compression="zstd",
+        resume=True,
+    )
+    vehicle = script.VehicleParameters(3.7, 4.5, 2.0, 2.8)
+    original = script.generation_fingerprint(config, vehicle)
+    relocated = replace(config, generation_profile=str(moved))
+    assert script.generation_fingerprint(relocated, vehicle) == original
+    moved.write_text("resampling: {traffic_lights: {max_age_ns: 300000000}}\n")
+    assert script.generation_fingerprint(relocated, vehicle) != original

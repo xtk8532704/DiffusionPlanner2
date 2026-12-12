@@ -6,7 +6,7 @@ import pytest
 from diffusion_planner.data.scene_h5 import (
     BagFrameGenerator,
     RosbagFrameReader,
-    validate_timeouts,
+    validate_neighbor_timeout,
 )
 
 
@@ -61,8 +61,6 @@ def test_window_without_active_route_is_skipped():
 
 
 @pytest.mark.parametrize("invalid", [-1.0, float("inf"), float("nan")])
-def test_invalid_timeouts(invalid):
-    with pytest.raises(ValueError, match="traffic_light_timeout_s"):
-        validate_timeouts(invalid, 0.0)
+def test_invalid_neighbor_timeout(invalid):
     with pytest.raises(ValueError, match="neighbor_observation_timeout_s"):
-        validate_timeouts(0.0, invalid)
+        validate_neighbor_timeout(invalid)

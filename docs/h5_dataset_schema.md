@@ -48,7 +48,7 @@ resolve relative to the index directory.
 | `num_frames` | Number of stored frames, `N` |
 | `frame_interval_s` | Interval used when selecting frames |
 | `pose_frame_id` | Source Odometry pose frame name |
-| `traffic_light_timeout_s` | Effective maximum age of a sampled traffic-light observation |
+| `traffic_light_timeout_s` | Effective maximum age from the selected T4Scene generation profile (recorded metadata) |
 | `neighbor_observation_timeout_s` | Maximum age of the observation used to fill a track's future pose |
 | `agent_width_offsets` | JSON `{"car": m, "truck": m, "bus": m}` added to the tracked vehicle box widths |
 | `agent_front_extensions` | JSON `{"car": m, "truck": m, "bus": m}` added to the front of the tracked vehicle boxes (older files have neither attribute: nothing added) |
