@@ -49,9 +49,9 @@ private:
   std::unique_ptr<dp::LaneSegmentContext> context_;
 };
 
-template <class Group>
-size_t annotation_count(const std::optional<Group> &group) {
-  return group && group->positions ? group->positions->shape().front() : 0;
+size_t annotation_count(const std::optional<t4scene::Array<int64_t>> &offsets,
+                        size_t row) {
+  return offsets ? offsets->at(row + 1) - offsets->at(row) : 0;
 }
 
 class RecordedBag {
@@ -81,25 +81,26 @@ public:
       if (!sample) {
         throw std::invalid_argument(sample.error());
       }
-      auto current = scene.current_frame();
-      const auto &ego = *current.ego_status;
+      const auto current = scene.current_index;
+      const auto &ego = *scene.ego;
       const auto &pose = sample->ego_to_map;
       const Eigen::Map<const Eigen::Vector3d> velocity(
-          ego.ego_velocity_3d->data());
+          ego.velocities_3d->data() + 3 * current);
       const Eigen::Map<const Eigen::Vector3d> angular_velocity(
-          ego.angular_velocity_3d->data());
+          ego.angular_velocities_3d->data() + 3 * current);
       size_t objects = 0;
-      if (const auto &annotations = current.annotations) {
-        objects = annotation_count(annotations->boxes) +
-                  annotation_count(annotations->cylinders) +
-                  annotation_count(annotations->polygons);
+      if (scene.annotations && scene.annotations->available.at(current)) {
+        const auto &annotations = *scene.annotations;
+        objects = annotation_count(annotations.box_offsets, current) +
+                  annotation_count(annotations.cylinder_offsets, current) +
+                  annotation_count(annotations.polygon_offsets, current);
       }
       return std::optional<Frame>{Frame{
           std::move(sample->tensors), pose,
           static_cast<float>(velocity.dot(pose.topLeftCorner<3, 3>().col(0))),
           static_cast<float>(
               angular_velocity.dot(pose.topLeftCorner<3, 3>().col(2))),
-          static_cast<uint8_t>(ego.turn_indicator.value_or(0)),
+          static_cast<uint8_t>(ego.turn_indicators->at(current)),
           static_cast<int32_t>(objects)}};
     }();
     if (!frame) {

@@ -89,8 +89,9 @@ Use `route_type=segment_start` (the default) or `route_type=ego_start` (the
 ego projection). Match the route option used by inference for the model you
 are training.
 
-Use the ROS distribution's Python. The following commands use Humble, with the
-[T4Scene generation prerequisites](https://github.com/tier4/T4Scene/tree/e3ce2472f9454bc8df68f374a8bae9d14bee141c/ros2/t4scene_generation)
+Use the ROS distribution's Python. The following commands use Humble and the
+released T4Scene v1.0.0 pinned in the ROS manifest, with its
+[generation prerequisites](https://github.com/tier4/T4Scene/tree/v1.0.0/ros2/t4scene_generation)
 installed.
 
 ```bash

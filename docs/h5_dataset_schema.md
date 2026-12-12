@@ -40,7 +40,7 @@ resolve relative to the index directory.
 | `generation_config_sha256` | T4Scene fingerprint for the exporter, native producer, sampling profile, and generation settings |
 | `source_bag_path` | Source rosbag path relative to the scanned input root |
 | `source_map_path` | Lanelet2 map path used for preprocessing |
-| `source_sha256` | T4Scene fingerprint of source file paths, sizes, and filesystem change metadata |
+| `source_sha256` | T4Scene fingerprint of source-relative bag/map file names, sizes, and modification times |
 | `project_id` | Vehicle/project identifier |
 | `area_map_id` | Map area identifier |
 | `area_map_version_id` | Map version identifier |

@@ -95,7 +95,11 @@ class BagEntry:
                 # Name bag files relative to the bag, so moving the dataset keeps its
                 # shards. Inode and change time are left out: copies, `chmod` and a
                 # move to another volume rewrite them without changing the content.
-                name = path.relative_to(bag) if path.is_relative_to(bag) else path
+                name = (
+                    path.relative_to(bag)
+                    if path.is_relative_to(bag)
+                    else Path("map") / path.name
+                )
                 files.append((str(name), info.st_size, info.st_mtime_ns))
         return hashlib.sha256(json.dumps(files).encode()).hexdigest()
 
@@ -696,9 +700,12 @@ def main(config: DictConfig) -> None:
 
 def shutdown_now(executor: Any) -> None:
     """Cancel queued bags and stop the workers that are still generating."""
+    processes = list((getattr(executor, "_processes", None) or {}).values())
     executor.shutdown(wait=False, cancel_futures=True)
-    for process in list(getattr(executor, "_processes", {}).values()):
+    for process in processes:
         process.terminate()
+    for process in processes:
+        process.join()
 
 
 def export_h5(

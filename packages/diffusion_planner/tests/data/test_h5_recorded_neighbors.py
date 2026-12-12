@@ -217,6 +217,9 @@ def test_recorded_window_sampling(
     with h5py.File(output / bag.relative_to(root) / "frames.h5") as shard:
         assert shard["metadata/frame_time_ns"][:].tolist() == [anchor]
         assert shard["metadata/x"][:].tolist() == [0.0]
+        assert shard["metadata/num_objects"][:].tolist() == [1]
+        assert shard["metadata/ego_speed_mps"][:].tolist() == [0.0]
+        assert shard["metadata/ego_yaw_rate_rps"][:].tolist() == [0.0]
         assert shard.attrs["route_type"] == route_type
         assert shard.attrs["traffic_light_timeout_s"] == (
             0.2 if light_timeout is None else light_timeout

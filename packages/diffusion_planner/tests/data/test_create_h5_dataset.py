@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
@@ -265,6 +266,39 @@ def test_resume_ignores_inode_and_change_time(export):
     export.generated.clear()
     export.run()
     assert export.generated == [str(export.bags[1])]
+
+
+def test_source_fingerprint_survives_moving_the_input_root(export, tmp_path):
+    script = import_module("scripts.dataset.create_h5_dataset")
+    entry = script.discover_bags(export.root, ["train"])[0]
+    fingerprint = entry.source_fingerprint()
+    moved = tmp_path / "moved"
+    shutil.copytree(export.root, moved)
+    relocated = script.discover_bags(moved, ["train"])[0]
+    assert relocated.source_fingerprint() == fingerprint
+
+
+def test_shutdown_joins_workers_after_executor_clears_its_processes():
+    script = import_module("scripts.dataset.create_h5_dataset")
+    calls = []
+
+    class Process:
+        def terminate(self):
+            calls.append("terminate")
+
+        def join(self):
+            calls.append("join")
+
+    class Executor:
+        _processes = {1: Process()}
+
+        def shutdown(self, *, wait, cancel_futures):
+            assert not wait and cancel_futures
+            self._processes = None
+            calls.append("shutdown")
+
+    script.shutdown_now(Executor())
+    assert calls == ["shutdown", "terminate", "join"]
 
 
 def test_unreadable_recording_is_skipped_and_reported(export):
