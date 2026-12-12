@@ -145,6 +145,14 @@ class RosbagFrameReader:
         self._map = None
         profile = generation_profile_path(generation_profile)
         configuration = yaml.safe_load(profile.read_text())
+        reference = yaml.safe_load(adapter.window_profile().read_text())
+        if any(
+            configuration.get(key) != reference[key]
+            for key in ("mode", "grid", "frames")
+        ):
+            raise ValueError(
+                "generation_profile must preserve the adapter's window mode, model grid and frames"
+            )
         grid = configuration["grid"]
         self.history_ns = grid["history_steps"] * grid["interval_ns"]
         self.future_ns = grid["future_steps"] * grid["interval_ns"]
