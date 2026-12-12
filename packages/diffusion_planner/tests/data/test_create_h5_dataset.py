@@ -191,6 +191,23 @@ def test_long_bag_runs_before_shorter_bag_on_the_same_map(export):
     assert export.rows()[1] == [102, 101]
 
 
+def test_export_uses_one_profile_even_if_the_source_changes(export, monkeypatch):
+    script = import_module("scripts.dataset.create_h5_dataset")
+    build = script.build_t4scene_generator
+    source = Path(export.config.generation_profile)
+    original = source.read_bytes()
+    observed = []
+
+    def edit_during_export(entry, vehicle, config):
+        observed.append(Path(config.generation_profile).read_bytes())
+        source.write_text("mode: range\n")
+        return build(entry, vehicle, config)
+
+    monkeypatch.setattr(script, "build_t4scene_generator", edit_during_export)
+    export.run()
+    assert observed == [original, original]
+
+
 def test_overwrite_omits_failed_bag_without_retiring_old_shards(export):
     export.run()
     old_paths, _ = export.rows()
@@ -222,6 +239,13 @@ def test_interrupted_overwrite_preserves_index_and_resumes(export):
 
     export.config.overwrite = False
     export.results[str(export.bags[1])] = 202
+    profile = Path(export.config.generation_profile)
+    moved = profile.with_name("relocated.yaml")
+    moved.write_text("mode: range\n")
+    export.config.generation_profile = str(moved)
+    with pytest.raises(ValueError, match="cannot resume a different export"):
+        export.run()
+    moved.write_bytes(profile.read_bytes())
     export.generated.clear()
     export.run()
     new_paths, times = export.rows()

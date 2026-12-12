@@ -16,6 +16,7 @@ from functools import lru_cache
 from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -646,11 +647,7 @@ def main(config: DictConfig) -> None:
     route_type = str(config.route_type)
     if route_type not in ("ego_start", "segment_start"):
         raise ValueError(f"invalid route_type: {route_type!r}")
-    profile = (
-        None
-        if config.generation_profile is None
-        else str(generation_profile_path(config.generation_profile))
-    )
+    profile = generation_profile_path(config.generation_profile)
     validate_neighbor_timeout(float(config.neighbor_observation_timeout_s))
     requested_splits = [str(split) for split in config.splits]
     invalid = sorted(set(requested_splits) - set(SPLITS))
@@ -688,13 +685,17 @@ def main(config: DictConfig) -> None:
                     raise RuntimeError(
                         f"an H5 export is already using {directory} for {split}"
                     ) from error
+        # All workers and resume fingerprints must see the same YAML, even if
+        # the source file is edited during a long export.
+        snapshot = Path(locks.enter_context(TemporaryDirectory())) / "window.yaml"
+        snapshot.write_bytes(profile.read_bytes())
         export_h5(
             config,
             root,
             output_root,
             index_root,
             requested_splits,
-            profile,
+            str(snapshot),
         )
 
 
@@ -747,7 +748,7 @@ def export_h5(
         index_root / f".h5-export-{'-'.join(requested_splits)}.in-progress.json"
     )
     settings = OmegaConf.to_container(config, resolve=True)
-    settings["generation_profile"] = profile
+    settings.pop("generation_profile")
     settings["generation_profile_sha256"] = hashlib.sha256(
         generation_profile_path(profile).read_bytes()
     ).hexdigest()

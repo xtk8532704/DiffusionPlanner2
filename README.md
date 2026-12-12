@@ -134,8 +134,9 @@ validity in `resampling.traffic_lights.max_age_ns` in that file (for example,
 `300000000` for 300 ms). The default uses the adapter's installed model profile.
 Keep the installed profile's window mode, model grid and coordinate frames; those
 are part of the adapter's tensor contract. Use the same sampling policy for training
-and inference. Resume checks the profile
-contents, and H5 metadata records the effective traffic-light age.
+and inference. The exporter takes one snapshot of the profile for all workers.
+Resume checks the contents, so moving an unchanged file is safe. H5 metadata
+records the effective traffic-light age.
 
 T4Scene export writes `<split>.failed-bags.json` next to the Parquet index.
 It skips recordings that cannot be read (missing required inputs, an incompatible
